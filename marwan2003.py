@@ -6,6 +6,9 @@ import sys
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_ivp
+import torch
+from fim.models.ode import load_fim_ode_hf
+from ode_tutorial_helper import integrate_from_context
 
 # k1 = 1.0 is part of the supplied parameter set but absent from the equations.
 K2, K3, K4, K5, K6, K7 = 0.5, 1.0, 0.5, 0.8, 0.2, 1.0
@@ -66,15 +69,6 @@ def project(obs):
 
 
 def rollout(obs, context_t, initial, t):
-    import torch
-    from fim.models.ode import load_fim_ode_hf
-
-    folder = Path.cwd() / 'tutorial' / '06_ode'
-    if not (folder / 'ode_tutorial_helper.py').is_file():
-        raise SystemExit('Run from the OpenFIM repository root to load the ODE tutorial helper.')
-    sys.path.insert(0, str(folder))
-    from ode_tutorial_helper import integrate_from_context
-
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     model = load_fim_ode_hf(device=device)
     model.eval()

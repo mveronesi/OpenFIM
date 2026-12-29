@@ -11,7 +11,9 @@ import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
-
+import torch
+from fim.models.ode import load_fim_ode_hf
+from ode_tutorial_helper import integrate_from_context
 
 def exact(t):
     """State [x, v] for x'' + 0.24 x' + 4 x = 0, x(0)=1, v(0)=0."""
@@ -46,21 +48,9 @@ def plot(t, truth, times, observations, prediction=None):
     return fig
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--noise', type=float, default=0.03,
-                        help='Gaussian noise SD as a fraction of each sampled channel SD')
-    args = parser.parse_args()
+def main(args):
     if not np.isfinite(args.noise) or args.noise < 0:
         parser.error('--noise must be finite and nonnegative')
-    helpers = list(Path.cwd().rglob('ode_tutorial_helper.py'))
-    if len(helpers) != 1:
-        parser.error('Run from the root of an OpenFIM checkout containing the ODE tutorial helper.')
-    sys.path.insert(0, str(helpers[0].parent))
-    import torch
-    from fim.models.ode import load_fim_ode_hf
-    from ode_tutorial_helper import integrate_from_context
-
     times, obs = sample(args.noise)
     t = np.linspace(0, 12, 601)
     truth = exact(t)
@@ -78,4 +68,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--noise', type=float, default=0.03,
+                            help='Gaussian noise SD as a fraction of each sampled channel SD')
+    args = parser.parse_args()
+    main(args)
