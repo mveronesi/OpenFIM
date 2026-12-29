@@ -6,9 +6,6 @@
 Writes damped_oscillator_prediction.png to the working directory.
 """
 import argparse
-from pathlib import Path
-import sys
-
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -48,17 +45,32 @@ def plot(t, truth, times, observations, prediction=None):
     return fig
 
 
-def main(args):
+def main(args: argparse.Namespace):
     if not np.isfinite(args.noise) or args.noise < 0:
         parser.error('--noise must be finite and nonnegative')
+    # extract 128 time points randomly from the full grid. Then compute 
+    # the noisy observations at those times (exact solution plus noise)
     times, obs = sample(args.noise)
+    print(times.shape) # (128,)
+    print(obs.shape)   # (128, 2)
+    # define the full time grid and compute the exact solution at those times
     t = np.linspace(0, 12, 601)
     truth = exact(t)
+    print(t.shape)      # (601, )
+    print(truth.shape)  # (601, 2)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     model = load_fim_ode_hf(device=device)
     model.eval()
-    pred = np.asarray(integrate_from_context(model, obs[None].astype('float32'),
-                      times.astype('float32'), truth[0].copy(), t, device))
+    # obs[None] adds a batch dimension, making it (1, 128, 2) instead of (128, 2)
+    pred = integrate_from_context(
+            model=model, 
+            ctx_traj=obs,
+            ctx_times=times,
+            y0=truth[0], # initial points
+            t_eval=t,
+            device=device
+            )
+    print(pred.shape) # (601, 2)
     if pred.shape != truth.shape or not np.isfinite(pred).all():
         raise RuntimeError(f'Incomplete or nonfinite FIM-ODE rollout, shape {pred.shape}')
     for label, mask in [('Context interval', t <= times[-1]), ('Held out', t > times[-1])]:
@@ -69,7 +81,6 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--noise', type=float, default=0.03,
-                            help='Gaussian noise SD as a fraction of each sampled channel SD')
+    parser.add_argument('--noise', type=float, default=0.03, help='Gaussian noise SD as a fraction of each sampled channel SD')
     args = parser.parse_args()
     main(args)

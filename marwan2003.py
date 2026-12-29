@@ -96,20 +96,24 @@ def plot(t, truth, context_t, obs, projected, prediction):
     plt.close(fig)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--x0', type=float, nargs=12, default=DEFAULT_X0,
-                        help='12 nonnegative initial concentrations in equation order')
-    parser.add_argument('--noise', type=float, default=0.03,
-                        help='Gaussian noise SD as a fraction of each sampled channel SD')
-    parser.add_argument('--seed', type=int, default=42)
-    args = parser.parse_args()
+def main(args: argparse.Namespace):
     if not np.all(np.isfinite([*args.x0, args.noise])) or min(*args.x0, args.noise, args.seed) < 0:
         parser.error('Use nonnegative finite initial states, noise and seed.')
     t, truth, times, obs = experiment(args.x0, args.noise, args.seed)
+    # full time grid and corresponding truth values
+    print(t.shape) # (1201, )
+    # real trajectory corresponding to the full time grid
+    print(truth.shape)  # (1201, 12)
+    # context times and corresponding observations (time points drawn randomly from the full grid)
+    print(times.shape) # (128, )
+    print(obs.shape)   # (128, 12)
     encode, decode = project(obs)
-    prediction = decode(rollout(encode(obs), times, encode(truth[0]), t))
-    projected = decode(encode(truth))  # Diagnostic only, computed after inference.
+    # PCA encoded representation of the context observations (in 3 dimensions)
+    print(encode(obs).shape)  # (128, 3)
+    # FIM-ODE prediction in the encoded space, then decoded back to the original space
+    prediction = rollout(encode(obs), times, encode(truth[0]), t) # standard inference like in damped_oscillator
+    prediction = decode(prediction)
+    projected = decode(encode(truth))  # PCA-only reconstruction of the full trajectory
     print('RMSE in original units')
     for label, mask in [('Context', t <= times[-1]), ('Held out', t > times[-1])]:
         print(f'{label:10s}   FIM-ODE    PCA only')
@@ -121,4 +125,11 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--x0', type=float, nargs=12, default=DEFAULT_X0, 
+                        help='12 nonnegative initial concentrations in equation order')
+    parser.add_argument('--noise', type=float, default=0.03,
+                        help='Gaussian noise SD as a fraction of each sampled channel SD')
+    parser.add_argument('--seed', type=int, default=42)
+    args = parser.parse_args()
+    main(args)

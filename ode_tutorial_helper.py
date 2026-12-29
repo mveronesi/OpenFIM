@@ -8,11 +8,14 @@ the repository's scripts/ directory.
 from __future__ import annotations
 
 import json
+import numpy as np
+import matplotlib.pyplot as plt
+import torch
+
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
-
-import numpy as np
-import torch
+from scipy.integrate import solve_ivp
+from scipy.optimize import minimize
 
 
 # ---------------------------------------------------------------------------
@@ -160,8 +163,6 @@ def find_fixed_points(
     -------
     List of (point, residual) tuples, sorted by residual ascending.
     """
-    from scipy.optimize import minimize
-
     lo, hi = x_range
 
     def residual_sq(x1d):
@@ -259,10 +260,8 @@ def integrate_from_context(
     Returns predicted trajectory of shape (L, D).
     Raises RuntimeError if the IVP solver fails.
     """
-    from scipy.integrate import solve_ivp
-
     if ctx_traj.ndim == 2:
-        ctx_traj = ctx_traj[np.newaxis]
+        ctx_traj = ctx_traj[np.newaxis] # add batch dimension if missing (batch of size 1)
     n_paths, T, D = ctx_traj.shape
 
     traj_t = torch.tensor(ctx_traj, dtype=torch.float32, device=device).unsqueeze(0)
@@ -273,16 +272,22 @@ def integrate_from_context(
 
     @torch.no_grad()
     def fim_fn(t: float, y: np.ndarray) -> np.ndarray:
+        # encode state of D dimensions as a tensor with shape (1, 1, D)
         loc = torch.tensor(y, dtype=torch.float32, device=device).view(1, 1, D)
+        # forward through the model with context trajectories and current state
         out = model.model_forward(traj_t, time_t, loc, mask_t)
+        # return the vector field evaluated at the current state, inferred using the context trajectories and the model
         return model.get_prediction_for_eval(out).squeeze().cpu().numpy()[:D]
 
+    # use inferred vector field from context trajectories to integrate the ODE and obtain the predicted trajectory
     sol = solve_ivp(
-        fim_fn,
+        fun=fim_fn,
         t_span=(float(t_eval[0]), float(t_eval[-1])),
         y0=np.asarray(y0, dtype=float),
         t_eval=t_eval,
-        method="RK45", rtol=1e-4, atol=1e-6,
+        method="RK45", 
+        rtol=1e-4, 
+        atol=1e-6,
     )
     if not sol.success:
         raise RuntimeError(f"Integration failed: {sol.message}")
@@ -346,8 +351,6 @@ def plot_mocap_pca(
     title  : figure suptitle
     n_test : number of test trajectories to draw
     """
-    import matplotlib.pyplot as plt
-
     PROJ_PAIRS   = [(0, 1), (0, 2), (1, 2)]
     PROJ_XLABELS = ["PC 1", "PC 1", "PC 2"]
     PROJ_YLABELS = ["PC 2", "PC 3", "PC 3"]
