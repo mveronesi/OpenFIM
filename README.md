@@ -31,6 +31,33 @@ Check out the configuration under `.pre-commit-config.yaml`. The `-n, --no-verif
 
 Instructions on how to use the implemented models and configuration files are detailed on the [tutorial webpage](https://fim4science.github.io/OpenFIM/tutorials.html) and in [notebooks](notebooks)
 
+### ODE vector-field sensitivities
+
+Compare all entries of the FIM-ODE and reference Jacobians along equally spaced
+points on the reference trajectory:
+
+```bash
+python fim_ode_sensitivity.py --system damped_oscillator
+python fim_ode_sensitivity.py --system marwan2003 --points 21
+```
+
+The plot shows each `df_i/dx_j` in the original state units, including diagonal
+entries; the shaded region is held out from the context. The accompanying `.npz`
+contains `times`, reference `states`, `reference` and `learned` Jacobians
+(indexed `[time, i, j]`), and `context_stop`. Both fields are evaluated at the
+same reference states, not along separate predicted trajectories. The model
+represents an autonomous field.
+
+The Jacobians use central differences; `--step` controls the relative step in
+model coordinates (default `0.001`). Repeat with different steps to check
+numerical stability. For systems exceeding the model's dimension limit, the
+learned Jacobian is transformed through the existing PCA projection and
+reconstruction. It describes that projected field and cannot establish
+independent effects in directions discarded by PCA; its model evaluation is
+at the projected state, which may differ from the original reference state.
+`--config`, `--noise`, `--seed`, and `--context-points` match the rollout
+script's settings; `--output` changes the plot and data-file basename.
+
 ## Publications
 
 > **Citation:** Find the bibtex entries for all publications in [publications.bib](publications.bib).
