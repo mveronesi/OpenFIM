@@ -3,10 +3,11 @@
 Equation parameters live in config.toml next to this script. To add a system,
 define its derivative, add it to DERIVATIVES and load_systems, then add its
 parameters to the configuration. The derivative must return one rate for each
-state variable. Systems with more state variables than the model supports are
-standardized and projected to PCA coordinates, then reconstructed in the
-original units. The percentage of standardized context variance retained by
-the selected components is reported.
+state variable. For integrated gradients it must also accept batched PyTorch
+tensors and preserve gradients. Systems with more state variables than the
+model supports are standardized and projected to PCA coordinates, then
+reconstructed in the original units. The percentage of standardized context
+variance retained by the selected components is reported.
 
 Each system specifies separate evaluation and context sampling grids. The
 context ends before the evaluation interval so that held-out RMSE is defined.
@@ -24,7 +25,7 @@ from inspect import signature
 from pathlib import Path
 import re
 import sys
-from typing import Callable
+from typing import Callable, TypeVar, cast
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -38,6 +39,7 @@ import torch
 from fim.models.ode import load_fim_ode_hf
 from ode_tutorial_helper import integrate_from_context, quiet_native_stderr
 
+StateArray = TypeVar("StateArray", np.ndarray, torch.Tensor)
 Derivative = Callable[[float, np.ndarray], np.ndarray]
 
 
@@ -52,16 +54,22 @@ class ODESystem:
     context_grid_points: int = 513
 
 
-def rhs(t: float, state: np.ndarray, *, damping: float, stiffness: float) -> np.ndarray:
+def _stack_rates(state: StateArray, rates: list) -> StateArray:
+    if isinstance(state, torch.Tensor):
+        return cast(StateArray, torch.stack(rates, dim=-1))
+    return cast(StateArray, np.stack(rates, axis=-1))
+
+
+def rhs(t: float | torch.Tensor, state: StateArray, *, damping: float, stiffness: float) -> StateArray:
     """Derivative of a damped oscillator."""
     _ = t
-    position, velocity = state
-    return np.array([velocity, -damping * velocity - stiffness * position])
+    position, velocity = state[..., 0], state[..., 1]
+    return _stack_rates(state, [velocity, -damping * velocity - stiffness * position])
 
 
 def marwan2003_rhs(
-    t: float,
-    state: np.ndarray,
+    t: float | torch.Tensor,
+    state: StateArray,
     *,
     k2: float,
     k3: float,
@@ -76,17 +84,18 @@ def marwan2003_rhs(
     k12: float,
     k13: float,
     k14: float,
-) -> np.ndarray:
+) -> StateArray:
     """Closed-form derivative of the 12-state Marwan regulatory system."""
     _ = t
-    x1, x2, x3, x4, x5, x6, x7, x8, _, _, x11, _ = state
+    x1, x2, x3, x4, x5, x6, x7, x8, x11 = (state[..., i] for i in (0, 1, 2, 3, 4, 5, 6, 7, 10))
     exchange = k2 * x1 - k3 * x2
     binding = k4 * x3 * x2 - k5 * x4
     transfer = k6 * x5 * x4
     activation = k7 * x6 * x7
     decay = k8 * x7 * k14
     loss = k13 * x2
-    return np.array(
+    return _stack_rates(
+        state,
         [
             -exchange,
             exchange - loss,
@@ -96,7 +105,7 @@ def marwan2003_rhs(
             transfer - activation,
             -decay,
             activation + k9 / (1 + x11**3) - k11 * x8,
-            0.0,
+            x1 * 0,
             decay,
             k10 / (1 + x8**3) - k12 * x11,
             loss,

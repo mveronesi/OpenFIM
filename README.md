@@ -74,9 +74,11 @@ not a derivative. It depends on the baseline and becomes zero when the input
 equals its baseline; its sign need not match the sign of a local derivative.
 Attributions sum approximately to the field change from that baseline. The
 script prints the maximum completeness residual; repeat with more
-`--quadrature-points` and/or different `--step` values to check numerical
-stability. IG uses Gauss-Legendre quadrature and the same numerical
-Jacobians as the sensitivity script. The default 601 equally spaced times
+`--quadrature-points` to check numerical stability. Captum computes IG using
+PyTorch gradients and Gauss-Legendre quadrature; `--step` controls only the
+finite-difference Jacobian used in the intervention comparison. New reference
+systems must accept batched PyTorch tensors and preserve gradients for IG.
+The default 601 equally spaced times
 resolve the short initial transient better than 21; use `--points` to change it.
 
 To compare methods in common units, the script tests single-variable

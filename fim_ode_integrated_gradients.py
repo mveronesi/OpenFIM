@@ -8,30 +8,68 @@ Examples:
 import argparse
 import csv
 from pathlib import Path
+from typing import Callable, cast
 
 import numpy as np
 import torch
+import torch.nn.functional as F
+from captum.attr import IntegratedGradients
 
 from fim.models.ode import load_fim_ode_hf
-from fim_ode_jacobian import learned_jacobians, plot_jacobians, reference_jacobians, sensitivity_states
+from fim_ode_jacobian import learned_jacobians, plot_jacobians, sensitivity_states
 from fim_ode_system import DEFAULT_CONFIG, DERIVATIVES, StateProjection, load_systems, sample_context, solve_reference
 from ode_tutorial_helper import make_fim_vf_fn, quiet_native_stderr
 
 
-def integrated_gradients(jacobian, times, states, baseline, steps):
-    """Integrate each Jacobian entry along the straight baseline-to-state path."""
+def integrated_gradients(field, times, states, baseline, steps, *, device="cpu", dtype=torch.float64):
+    """Use Captum to attribute each field component to every input variable."""
     if steps < 2:
         raise ValueError("steps must be at least 2.")
-    nodes, weights = np.polynomial.legendre.leggauss(steps)
-    delta = states - baseline
-    integral = np.zeros((len(states), states.shape[1], states.shape[1]))
-    for node, weight in zip(nodes, weights):
-        points = baseline + (node + 1) * 0.5 * delta
-        integral += 0.5 * weight * jacobian(times, points)
-    attribution = integral * delta[:, None, :]
+    inputs = torch.as_tensor(states, dtype=dtype, device=device)
+    baseline_tensor = torch.as_tensor(baseline, dtype=dtype, device=device).unsqueeze(0)
+    time_tensor = torch.as_tensor(times, dtype=dtype, device=device)
+    explainer = IntegratedGradients(field)
+    attribution = np.empty((len(states), states.shape[1], states.shape[1]))
+    for i in range(states.shape[1]):
+        for start in range(0, len(states), 32):
+            stop = min(start + 32, len(states))
+            values = explainer.attribute(
+                inputs[start:stop],
+                baselines=baseline_tensor,
+                target=i,
+                additional_forward_args=(time_tensor[start:stop],),
+                n_steps=steps,
+                method="gausslegendre",
+                internal_batch_size=256,
+            )
+            attribution[start:stop, i, :] = values.detach().cpu().numpy()
     if not np.isfinite(attribution).all():
         raise RuntimeError("Integrated gradients contain nonfinite values.")
     return attribution
+
+
+def make_differentiable_field(model, projection, observations, context_times, device):
+    """Encode the context once and expose the original-coordinate field to autograd."""
+    traj = torch.as_tensor(projection.encode(observations), dtype=torch.float32, device=device)[None, None]
+    times = torch.as_tensor(context_times, dtype=torch.float32, device=device)[None, None, :, None]
+    mask = torch.ones_like(times, dtype=torch.bool)
+    with torch.no_grad():
+        wrapped, feature_mask, concept = model.trajectory_encoding(traj, times, mask)
+    center = torch.as_tensor(projection.center, dtype=torch.float64, device=device)
+    scale = torch.as_tensor(projection.scale, dtype=torch.float64, device=device)
+    basis = None if projection.basis is None else torch.as_tensor(projection.basis, dtype=torch.float64, device=device)
+    nonconstant = torch.as_tensor(~projection.constant, dtype=torch.float64, device=device)
+
+    def field(states, _times):
+        encoded = states if basis is None else ((states - center) / scale) @ basis.T
+        padded = F.pad(encoded.to(torch.float32), (0, model.model_config.dim_max_trajectory - encoded.shape[-1]))
+        locations = model.spatial_norm.normalization_map(padded[None], concept._states_norm_stats)
+        output = model.function_decoding(locations, feature_mask, wrapped, concept)
+        output.predictions.renormalize()
+        drift = output.predictions.drift[0, :, :encoded.shape[-1]]
+        return drift if basis is None else ((drift.to(states.dtype) @ basis) * scale) * nonconstant
+
+    return field
 
 
 def projected_field(vf, projection, states):
@@ -189,14 +227,19 @@ def main():
     def learned(_t, x):
         return projected_field(vf, projection, x)
 
-    def reference_jacobian(t, x):
-        return reference_jacobians(system.derivative, t, x)
-
     def learned_jacobian(_t, x):
         return learned_jacobians(vf, projection, x, args.step)
 
-    reference_ig = integrated_gradients(reference_jacobian, sensitivity_times, states, baseline, args.quadrature_points)
-    learned_ig = integrated_gradients(learned_jacobian, sensitivity_times, states, baseline, args.quadrature_points)
+    torch_derivative = cast(Callable[[torch.Tensor, torch.Tensor], torch.Tensor], system.derivative)
+
+    def reference_torch(x, t):
+        return torch_derivative(t, x)
+
+    learned_torch = make_differentiable_field(model, projection, observations, context_times, device)
+    reference_ig = integrated_gradients(reference_torch, sensitivity_times, states, baseline, args.quadrature_points)
+    learned_ig = integrated_gradients(
+        learned_torch, sensitivity_times, states, baseline, args.quadrature_points, device=device,
+    )
     reference_residual = report_completeness("Reference", reference_ig, reference, sensitivity_times, states, baseline)
     learned_residual = report_completeness("FIM-ODE", learned_ig, learned, sensitivity_times, states, baseline)
     jacobian_at_states = learned_jacobian(sensitivity_times, states)
