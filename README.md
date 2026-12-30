@@ -38,7 +38,7 @@ points on the reference trajectory:
 
 ```bash
 python fim_ode_sensitivity.py --system damped_oscillator
-python fim_ode_sensitivity.py --system marwan2003 --points 21
+python fim_ode_sensitivity.py --system marwan2003 --points 601
 ```
 
 The plot shows each `df_i/dx_j` in the original state units, including diagonal
@@ -57,6 +57,52 @@ independent effects in directions discarded by PCA; its model evaluation is
 at the projected state, which may differ from the original reference state.
 `--config`, `--noise`, `--seed`, and `--context-points` match the rollout
 script's settings; `--output` changes the plot and data-file basename.
+The default 21 times can miss Marwan's short early transient; use more points
+when studying it.
+
+### Integrated gradients for ODE vector fields
+
+```bash
+python fim_ode_integrated_gradients.py --system damped_oscillator
+python fim_ode_integrated_gradients.py --system marwan2003
+```
+
+Each panel compares reference and model integrated gradients (IG) along the
+straight path from the **mean noisy context state** to the reference state.
+`IG(f_i, x_j)` is a contribution to the change in `f_i` from the baseline,
+not a derivative. It depends on the baseline and becomes zero when the input
+equals its baseline; its sign need not match the sign of a local derivative.
+Attributions sum approximately to the field change from that baseline. The
+script prints the maximum completeness residual; repeat with more
+`--quadrature-points` and/or different `--step` values to check numerical
+stability. IG uses Gauss-Legendre quadrature and the same numerical
+Jacobians as the sensitivity script. The default 601 equally spaced times
+resolve the short initial transient better than 21; use `--points` to change it.
+
+To compare methods in common units, the script tests single-variable
+interventions of ±10% of each input's context standard deviation
+(`--intervention-fraction` changes this). For each output it compares the
+actual reference-field change with the model's local Jacobian linearization
+and with the model's one-variable IG. The latter equals the model's field
+difference between intervention endpoints. Scores are RMSE divided by that
+output's RMS reference response over the same interventions; lower is better
+for this particular task, not necessarily for explanations in general. When
+the reference response is zero, only absolute RMSE is meaningful. Zero-variance
+inputs are excluded. For Marwan, interventions that would make the perturbed
+state negative are excluded; counts are reported. This avoids unphysical
+negative states and the repression formula's singularity at `x = -1`.
+Interventions may still leave the observed data region, so results depend on
+their size. Scores are reported for the full interval and separately for its
+first 10%.
+
+The `.npz` stores attribution arrays indexed `[time, output, input]`, baseline,
+completeness residuals, and full/early scores. The accompanying `_scores.csv`
+contains per-output/input RMSE and intervention counts for both intervals,
+normalized by the corresponding output's overall RMS reference response. Blank
+normalized values indicate zero reference response or an excluded input. The
+single-variable intervention baseline is the trajectory state, not the
+context-mean baseline used in the IG plot. PCA caveats from the Jacobian
+comparison also apply.
 
 ## Publications
 

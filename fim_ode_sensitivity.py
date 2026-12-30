@@ -15,7 +15,7 @@ import torch
 
 from fim.models.ode import load_fim_ode_hf
 from fim_ode_system import DEFAULT_CONFIG, DERIVATIVES, ODESystem, StateProjection, load_systems, sample_context, solve_reference
-from ode_tutorial_helper import make_fim_vf_fn
+from ode_tutorial_helper import make_fim_vf_fn, quiet_native_stderr
 
 
 def sensitivity_states(system: ODESystem, times: np.ndarray) -> np.ndarray:
@@ -79,6 +79,9 @@ def plot_jacobians(
     learned: np.ndarray,
     context_stop: float,
     output: Path,
+    *,
+    entry_label: str = "df{i}/dx{j}",
+    description: str = "vector-field sensitivities",
 ) -> None:
     dimension = reference.shape[1]
     figure, axes = plt.subplots(
@@ -91,13 +94,13 @@ def plot_jacobians(
             axis.axhline(0, color="0.75", linewidth=0.6)
             axis.plot(times, reference[:, i, j], "--", color="#1f3042", linewidth=1.5, label="Reference")
             axis.plot(times, learned[:, i, j], color="#cf5428", linewidth=1.2, label="FIM-ODE")
-            axis.set_title(f"df{i + 1}/dx{j + 1}")
+            axis.set_title(entry_label.format(i=i + 1, j=j + 1))
             if j == 0:
                 axis.set_ylabel(f"f{i + 1}")
             if i == dimension - 1:
                 axis.set_xlabel("Time")
     axes[0, 0].legend(loc="best", fontsize="small")
-    figure.suptitle(f"{system_name}: vector-field sensitivities along the reference trajectory (shaded: held out)")
+    figure.suptitle(f"{system_name}: {description} along the reference trajectory (shaded: held out)")
     figure.savefig(output, dpi=120)
     plt.close(figure)
 
@@ -158,4 +161,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with quiet_native_stderr():
+        main()
