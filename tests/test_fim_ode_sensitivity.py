@@ -4,7 +4,7 @@ import pytest
 
 matplotlib.use("Agg")
 
-from fim_ode_sensitivity import learned_jacobians, plot_jacobians, reference_jacobians, sensitivity_states
+from fim_ode_jacobian import learned_jacobians, plot_jacobians, reference_jacobians, sensitivity_states
 from fim_ode_system import DEFAULT_CONFIG, ODESystem, StateProjection, load_systems
 
 

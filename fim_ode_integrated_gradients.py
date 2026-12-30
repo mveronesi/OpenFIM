@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 from fim.models.ode import load_fim_ode_hf
-from fim_ode_sensitivity import learned_jacobians, plot_jacobians, reference_jacobians, sensitivity_states
+from fim_ode_jacobian import learned_jacobians, plot_jacobians, reference_jacobians, sensitivity_states
 from fim_ode_system import DEFAULT_CONFIG, DERIVATIVES, StateProjection, load_systems, sample_context, solve_reference
 from ode_tutorial_helper import make_fim_vf_fn, quiet_native_stderr
 
