@@ -1,14 +1,12 @@
 """Run with 'uv run python marwan2003.py' from the OpenFIM repository root."""
 import argparse
-from pathlib import Path
-import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import solve_ivp
 import torch
 from fim.models.ode import load_fim_ode_hf
-from ode_tutorial_helper import integrate_from_context
+from ode_tutorial_helper import integrate_from_context, quiet_native_stderr
 
 # k1 = 1.0 is part of the supplied parameter set but absent from the equations.
 K2, K3, K4, K5, K6, K7 = 0.5, 1.0, 0.5, 0.8, 0.2, 1.0
@@ -132,4 +130,5 @@ if __name__ == '__main__':
                         help='Gaussian noise SD as a fraction of each sampled channel SD')
     parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args()
-    main(args)
+    with quiet_native_stderr():
+        main(args)

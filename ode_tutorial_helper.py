@@ -11,11 +11,13 @@ import json
 import numpy as np
 import matplotlib.pyplot as plt
 import torch
+import os
 
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 from scipy.integrate import solve_ivp
 from scipy.optimize import minimize
+from contextlib import contextmanager
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +271,7 @@ def integrate_from_context(
               .unsqueeze(0).unsqueeze(0).unsqueeze(-1)
               .expand(1, n_paths, T, 1).contiguous())
     mask_t = torch.ones(1, n_paths, T, 1, dtype=torch.bool, device=device)
-
+    
     @torch.no_grad()
     def fim_fn(t: float, y: np.ndarray) -> np.ndarray:
         # encode state of D dimensions as a tensor with shape (1, 1, D)
@@ -277,7 +279,8 @@ def integrate_from_context(
         # forward through the model with context trajectories and current state
         out = model.model_forward(traj_t, time_t, loc, mask_t)
         # return the vector field evaluated at the current state, inferred using the context trajectories and the model
-        return model.get_prediction_for_eval(out).squeeze().cpu().numpy()[:D]
+        res = model.get_prediction_for_eval(out).squeeze().cpu().numpy()[:D]
+        return res
 
     # use inferred vector field from context trajectories to integrate the ODE and obtain the predicted trajectory
     sol = solve_ivp(
@@ -389,3 +392,17 @@ def plot_mocap_pca(
         ax.set_aspect("equal", adjustable="datalim")
 
     return fig
+
+
+@contextmanager
+def quiet_native_stderr():
+    saved = os.dup(2)
+    try:
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), 2)
+            yield
+    finally:
+        try:
+            os.dup2(saved, 2)
+        finally:
+            os.close(saved)

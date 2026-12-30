@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from fim.models.ode import load_fim_ode_hf
-from ode_tutorial_helper import integrate_from_context
+from ode_tutorial_helper import integrate_from_context, quiet_native_stderr
 
 def exact(t):
     """State [x, v] for x'' + 0.24 x' + 4 x = 0, x(0)=1, v(0)=0."""
@@ -83,4 +83,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--noise', type=float, default=0.03, help='Gaussian noise SD as a fraction of each sampled channel SD')
     args = parser.parse_args()
-    main(args)
+    with quiet_native_stderr():
+        main(args)
