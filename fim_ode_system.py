@@ -1,11 +1,12 @@
 """Run a registered ODE system through the pretrained FIM-ODE model.
 
-To add a system, define its derivative as ``rhs(t, state)`` and add an
-``ODESystem`` to ``SYSTEMS`` below. Its derivative must return one rate for
-each state variable. Systems with more state variables than the loaded model
-supports are standardized and projected to PCA coordinates for inference,
-then reconstructed in the original units. The percentage of standardized
-context variance retained by the selected components is reported.
+Equation parameters live in config.toml next to this script. To add a system,
+define its derivative, add it to DERIVATIVES and load_systems, then add its
+parameters to the configuration. The derivative must return one rate for each
+state variable. Systems with more state variables than the model supports are
+standardized and projected to PCA coordinates, then reconstructed in the
+original units. The percentage of standardized context variance retained by
+the selected components is reported.
 
 Each system specifies separate evaluation and context sampling grids. The
 context ends before the evaluation interval so that held-out RMSE is defined.
@@ -13,13 +14,22 @@ context ends before the evaluation interval so that held-out RMSE is defined.
 Run from the repository root, for example:
     python fim_ode_system.py --system damped_oscillator
     python fim_ode_system.py --system marwan2003 --noise 0.03 --seed 42
+    python fim_ode_system.py --config path/to/config.toml
 """
 
 import argparse
 from dataclasses import dataclass
+from functools import partial
+from inspect import signature
 from pathlib import Path
 import re
+import sys
 from typing import Callable
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -42,28 +52,40 @@ class ODESystem:
     context_grid_points: int = 513
 
 
-def rhs(t: float, state: np.ndarray) -> np.ndarray:
-    """Example derivative: x' = v, v' = -0.24 v - 4 x."""
+def rhs(t: float, state: np.ndarray, *, damping: float, stiffness: float) -> np.ndarray:
+    """Derivative of a damped oscillator."""
     _ = t
     position, velocity = state
-    return np.array([velocity, -0.24 * velocity - 4.0 * position])
+    return np.array([velocity, -damping * velocity - stiffness * position])
 
 
-MARWAN_K2, MARWAN_K3, MARWAN_K4, MARWAN_K5, MARWAN_K6, MARWAN_K7 = 0.5, 1.0, 0.5, 0.8, 0.2, 1.0
-MARWAN_K8, MARWAN_K9, MARWAN_K10, MARWAN_K11 = 0.5, 30.0, 50.0, 1.0
-MARWAN_K12, MARWAN_K13, MARWAN_K14 = 1.0, 0.5, 1.0
-
-
-def marwan2003_rhs(t: float, state: np.ndarray) -> np.ndarray:
+def marwan2003_rhs(
+    t: float,
+    state: np.ndarray,
+    *,
+    k2: float,
+    k3: float,
+    k4: float,
+    k5: float,
+    k6: float,
+    k7: float,
+    k8: float,
+    k9: float,
+    k10: float,
+    k11: float,
+    k12: float,
+    k13: float,
+    k14: float,
+) -> np.ndarray:
     """Closed-form derivative of the 12-state Marwan regulatory system."""
     _ = t
     x1, x2, x3, x4, x5, x6, x7, x8, _, _, x11, _ = state
-    exchange = MARWAN_K2 * x1 - MARWAN_K3 * x2
-    binding = MARWAN_K4 * x3 * x2 - MARWAN_K5 * x4
-    transfer = MARWAN_K6 * x5 * x4
-    activation = MARWAN_K7 * x6 * x7
-    decay = MARWAN_K8 * x7 * MARWAN_K14
-    loss = MARWAN_K13 * x2
+    exchange = k2 * x1 - k3 * x2
+    binding = k4 * x3 * x2 - k5 * x4
+    transfer = k6 * x5 * x4
+    activation = k7 * x6 * x7
+    decay = k8 * x7 * k14
+    loss = k13 * x2
     return np.array(
         [
             -exchange,
@@ -73,29 +95,61 @@ def marwan2003_rhs(t: float, state: np.ndarray) -> np.ndarray:
             -transfer,
             transfer - activation,
             -decay,
-            activation + MARWAN_K9 / (1 + x11**3) - MARWAN_K11 * x8,
+            activation + k9 / (1 + x11**3) - k11 * x8,
             0.0,
             decay,
-            MARWAN_K10 / (1 + x8**3) - MARWAN_K12 * x11,
+            k10 / (1 + x8**3) - k12 * x11,
             loss,
         ]
     )
 
 
-SYSTEMS = {
-    "damped_oscillator": ODESystem(
-        name="damped_oscillator",
-        derivative=rhs,
-        initial_state=(1.0, 0.0),
-    ),
-    "marwan2003": ODESystem(
-        name="marwan2003",
-        derivative=marwan2003_rhs,
-        initial_state=(1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0),
-        n_points=1201,
-        context_grid_points=801,
-    ),
-}
+DERIVATIVES = {"damped_oscillator": rhs, "marwan2003": marwan2003_rhs}
+DEFAULT_CONFIG = Path(__file__).resolve().with_name("config.toml")
+
+
+def _number(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
+        raise ValueError(f"{name} must be a finite number.")
+    return float(value)
+
+
+def load_systems(path: Path) -> dict[str, ODESystem]:
+    with path.open("rb") as file:
+        config = tomllib.load(file)
+    try:
+        configured_systems = config["systems"]
+        if not isinstance(configured_systems, dict):
+            raise ValueError("systems must be a table.")
+        if set(configured_systems) != set(DERIVATIVES):
+            raise ValueError(f"systems must contain exactly: {', '.join(DERIVATIVES)}.")
+        configured_derivatives = {}
+        for name, derivative in DERIVATIVES.items():
+            params = configured_systems[name]
+            if not isinstance(params, dict):
+                raise ValueError(f"systems.{name} must be a table.")
+            parameters = {key: _number(value, f"systems.{name}.{key}") for key, value in params.items()}
+            try:
+                signature(derivative).bind(0.0, np.empty(0), **parameters)
+            except TypeError as error:
+                raise ValueError(f"Invalid parameters for systems.{name}: {error}") from error
+            configured_derivatives[name] = partial(derivative, **parameters)
+    except KeyError as error:
+        raise ValueError(f"Missing required configuration key: {error.args[0]}") from error
+    return {
+        "damped_oscillator": ODESystem(
+            name="damped_oscillator",
+            derivative=configured_derivatives["damped_oscillator"],
+            initial_state=(1.0, 0.0),
+        ),
+        "marwan2003": ODESystem(
+            name="marwan2003",
+            derivative=configured_derivatives["marwan2003"],
+            initial_state=(1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0),
+            n_points=1201,
+            context_grid_points=801,
+        ),
+    }
 
 
 @dataclass(frozen=True)
@@ -306,9 +360,10 @@ def run_system(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="TOML configuration file")
     parser.add_argument(
         "--system",
-        choices=tuple(SYSTEMS),
+        choices=tuple(DERIVATIVES),
         default="damped_oscillator",
         help="registered ODE system to run",
     )
@@ -322,7 +377,11 @@ def main() -> None:
     parser.add_argument("--context-points", type=int, default=128)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    system = SYSTEMS[args.system]
+    try:
+        systems = load_systems(args.config)
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as error:
+        parser.error(f"invalid configuration {args.config}: {error}")
+    system = systems[args.system]
     if not np.isfinite(args.noise) or args.noise < 0:
         parser.error("--noise must be finite and nonnegative.")
     if args.seed < 0:

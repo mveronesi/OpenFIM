@@ -1,0 +1,18 @@
+[systems.damped_oscillator]
+damping = 0.24
+stiffness = 4.0
+
+[systems.marwan2003]
+k2 = 0.5
+k3 = 1.0
+k4 = 0.5
+k5 = 0.8
+k6 = 0.2
+k7 = 1.0
+k8 = 0.5
+k9 = 30.0
+k10 = 50.0
+k11 = 1.0
+k12 = 1.0
+k13 = 0.5
+k14 = 1.0

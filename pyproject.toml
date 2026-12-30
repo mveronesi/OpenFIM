@@ -53,6 +53,7 @@ dependencies = [
     "torchdiffeq",
     "torchinfo",
     "torchsde>=0.2.6",
+    "tomli>=1.1.0; python_version < '3.11'",
     "tox",
     "tqdm",
     "transformers==4.56.2",
