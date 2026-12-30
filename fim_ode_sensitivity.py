@@ -127,10 +127,8 @@ def main() -> None:
     system = load_systems(args.config)[args.system]
     if not 2 <= args.context_points <= system.context_grid_points:
         parser.error(f"--context-points must be between 2 and {system.context_grid_points}.")
-    output = args.output or Path(f"{system.name}_sensitivity.png")
-    data_output = output.with_suffix(".npz")
-    if output == data_output:
-        parser.error("--output must not have a .npz extension.")
+    figure_output = args.output or Path(f"{system.name}_jacobian.png")
+    data_output = figure_output.with_suffix(".npz")
 
     times, _, context_grid, context_truth = solve_reference(system)
     context_times, observations = sample_context(context_grid, context_truth, args.context_points, args.noise, args.seed)
@@ -142,10 +140,9 @@ def main() -> None:
     model.eval()
     projection = StateProjection.fit(observations, model.model_config.dim_max_trajectory)
     if projection.basis is not None:
-        retained = "undefined" if projection.retained_variance is None else f"{projection.retained_variance:.2%}"
         print(
             f"PCA projects {states.shape[1]} variables to {projection.output_dimension} dimensions "
-            f"(context variance retained: {retained})."
+            f"(context variance retained: {projection.retained_variance:.2%})."
         )
         print("Learned sensitivities describe the projected/reconstructed field, not independently learned original-variable effects.")
     vf = make_fim_vf_fn(
@@ -154,9 +151,9 @@ def main() -> None:
     reference = reference_jacobians(system.derivative, sensitivity_times, states)
     learned = learned_jacobians(vf, projection, states, args.step)
 
-    plot_jacobians(system.name, sensitivity_times, reference, learned, context_times[-1], output)
+    plot_jacobians(system.name, sensitivity_times, reference, learned, context_times[-1], figure_output)
     np.savez(data_output, times=sensitivity_times, states=states, reference=reference, learned=learned, context_stop=context_times[-1])
-    print(f"Saved {output} and {data_output}; arrays are indexed [time, output variable, input variable].")
+    print(f"Saved {figure_output} and {data_output}; arrays are indexed [time, output variable, input variable].")
     print("Both fields are evaluated at reference states; the FIM-ODE field is autonomous.")
 
 
